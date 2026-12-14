@@ -1,0 +1,83 @@
+name: WonderByte Revideo test
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/render.yml'
+permissions:
+  contents: read
+jobs:
+  render:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      DISABLE_TELEMETRY: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nscd ffmpeg fonts-dejavu-core
+          mkdir -p engine/src/scenes
+          cd engine
+          npm init -y
+          npm install @revideo/2d@0.11.0 @revideo/core@0.11.0 @revideo/renderer@0.11.0 @revideo/vite-plugin@0.11.0 @revideo/ffmpeg@0.11.0 vite@5 tsx typescript
+      - name: Create test project
+        working-directory: engine
+        run: |
+          cat > tsconfig.json <<'TS'
+          {"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","jsxImportSource":"@revideo/2d","skipLibCheck":true}}
+          TS
+          cat > src/project.ts <<'TS'
+          import {makeProject} from '@revideo/core';
+          import scene from './scenes/test?scene';
+          export default makeProject({scenes:[scene], settings:{shared:{size:{x:1080,y:1920}}, rendering:{fps:30}}});
+          TS
+          cat > src/scenes/test.tsx <<'TS'
+          import {Circle, Rect, Txt, makeScene2D} from '@revideo/2d';
+          import {createRef, waitFor, all} from '@revideo/core';
+          export default makeScene2D('test', function* (view) {
+            view.fill('#10131c');
+            for(let i=0;i<100;i++) view.add(<Circle x={(i*137.51)%1060-530} y={(i*231.73)%1900-950} size={2+i%5} fill={'#cbd5e1'} opacity={0.3+(i%7)/10}/>);
+            const planet=createRef<Circle>();
+            const hook=createRef<Txt>();
+            const button=createRef<Rect>();
+            view.add(<Circle ref={planet} size={340} y={-350} fill={'#285b9c'} stroke={'#8fcfff'} lineWidth={8}/>);
+            view.add(<Txt ref={hook} text={'TWO TRILLION\nSTARS'} y={80} fill={'#ffd84d'} fontSize={86} fontWeight={800} textAlign={'center'}/>);
+            view.add(<Txt text={'WONDERBYTE'} y={-810} fill={'#ffffff'} fontSize={44} fontWeight={700}/>);
+            view.add(<Rect ref={button} y={480} width={570} height={130} radius={28} fill={'#d91c36'} opacity={0}><Txt text={'SUBSCRIBE'} fill={'white'} fontSize={58} fontWeight={800}/></Rect>);
+            view.add(<Txt text={'One little click,\nendless discoveries.'} y={690} fill={'white'} fontSize={44} textAlign={'center'}/>);
+            yield* all(planet().scale(1.2,2),hook().position.y(40,2));
+            yield* button().opacity(1,0.4);
+            yield* button().scale(1.1,0.3);
+            yield* button().scale(1,0.3);
+            yield* waitFor(3);
+          });
+          TS
+          cat > render.ts <<'TS'
+          import {renderVideo} from '@revideo/renderer';
+          import {copyFileSync,mkdirSync} from 'node:fs';
+          async function main(){
+            const file=await renderVideo({projectFile:'./src/project.ts',settings:{logProgress:true}});
+            mkdirSync('../artifacts',{recursive:true});
+            copyFileSync(file,'../artifacts/wonderbyte-test.mp4');
+          }
+          main().catch(e=>{console.error(e);process.exit(1)});
+          TS
+      - name: Render video
+        working-directory: engine
+        run: npx tsx render.ts
+      - name: Verify MP4
+        run: |
+          ffprobe -v error -show_streams -show_format artifacts/wonderbyte-test.mp4
+          ffmpeg -v error -i artifacts/wonderbyte-test.mp4 -f null -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wonderbyte-test
+          path: artifacts/wonderbyte-test.mp4
+          retention-days: 1
+          if-no-files-found: error
